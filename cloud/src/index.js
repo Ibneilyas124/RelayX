@@ -1,3 +1,4 @@
+import { PAGE } from "./web.js";
 const enc = new TextEncoder();
 
 function hex(n) {
@@ -694,6 +695,118 @@ async function adminRevokeKey(req, env) {
   return json({ ok: true });
 }
 
+const WSTTL = 7776000;
+
+function wsCookie(id, age) {
+  return "rx=" + id + "; Max-Age=" + age + "; Path=/web; HttpOnly; Secure; SameSite=Strict";
+}
+
+function wsResp(o, status, cookie) {
+  const h = { "cache-control": "no-store" };
+  if (cookie) h["set-cookie"] = cookie;
+  return Response.json(o, { status: status || 200, headers: h });
+}
+
+async function wsAuth(req, env) {
+  const m = /(?:^|;\s*)rx=([0-9a-f]{32})/.exec(req.headers.get("cookie") || "");
+  if (!m) return null;
+  const raw = await env.KV.get("ws:" + m[1]);
+  if (!raw) return null;
+  let s;
+  try { s = JSON.parse(raw); } catch (e) { return null; }
+  const o = { id: m[1], w: s.w, rec: null, h: "" };
+  if (s.w !== "1") {
+    o.h = String(s.w).slice(2);
+    o.rec = /^h[0-9a-f]{8}$/.test(o.h) ? await homeRec(env, o.h) : null;
+    if (!o.rec) return null;
+  }
+  if (Date.now() - (s.t || 0) > 86400000) {
+    await env.KV.put("ws:" + m[1], JSON.stringify({ w: s.w, t: Date.now() }), { expirationTtl: WSTTL });
+  }
+  return o;
+}
+
+async function wsLogin(req, env) {
+  const fk = "wfail:" + (req.headers.get("cf-connecting-ip") || "x");
+  const fails = parseInt((await env.KV.get(fk)) || "0", 10);
+  if (fails >= 5) return wsResp({ error: "locked" }, 429);
+  let b;
+  try { b = await req.json(); } catch (e) { return wsResp({ error: "bad_request" }, 400); }
+  const esp = String((b && b.esp) || "").trim();
+  const tin = String((b && b.token) || "").trim().toLowerCase();
+  if (!/^[A-Za-z0-9_-]{4,24}$/.test(esp) || !/^[0-9a-f]{4,32}$/.test(tin)) return wsResp({ error: "bad_request" }, 400);
+  const ek = "wfe:" + esp;
+  const efails = parseInt((await env.KV.get(ek)) || "0", 10);
+  if (efails >= 10) return wsResp({ error: "locked" }, 429);
+  let w = "";
+  if (esp === ESP) {
+    if (env.ESP32_TOKEN && (await same(tin, String(env.ESP32_TOKEN).toLowerCase()))) w = "1";
+  } else {
+    const home = (await env.KV.get("espmap:" + esp)) || "";
+    const rec = /^h[0-9a-f]{8}$/.test(home) ? await homeRec(env, home) : null;
+    if (rec && rec.esp === esp && (await same(tin, String(rec.token).toLowerCase()))) w = "h:" + home;
+  }
+  if (!w) {
+    await env.KV.put(fk, String(fails + 1), { expirationTtl: 3600 });
+    await env.KV.put(ek, String(efails + 1), { expirationTtl: 3600 });
+    return wsResp({ error: "invalid" }, 403);
+  }
+  const id = hex(16);
+  await env.KV.put("ws:" + id, JSON.stringify({ w, t: Date.now() }), { expirationTtl: WSTTL });
+  return wsResp({ ok: true }, 200, wsCookie(id, WSTTL));
+}
+
+async function wsDevs(env, a) {
+  if (a.w === "1") return await loadCfg(env);
+  return a.rec.cfg && Array.isArray(a.rec.cfg.devices) ? a.rec.cfg : { room: "Room 1", devices: [] };
+}
+
+async function wsState(env, a) {
+  const c = await wsDevs(env, a);
+  const out = [];
+  for (const d of c.devices) {
+    const k = a.w === "1" ? "st:" + d.ch : "hst:" + a.h + ":" + d.ch;
+    out.push({ ch: d.ch, name: d.name, type: String(d.type || ""), on: (await env.KV.get(k)) === "1" });
+  }
+  return { room: c.room, owner: a.w === "1", devices: out };
+}
+
+async function webRoute(req, env, u) {
+  const p = u.pathname;
+  if (p === "/web" || p === "/web/") {
+    return new Response(PAGE, {
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+        "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        "x-frame-options": "DENY",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "no-referrer"
+      }
+    });
+  }
+  if (p === "/web/login" && req.method === "POST") return wsLogin(req, env);
+  const a = await wsAuth(req, env);
+  if (p === "/web/logout" && req.method === "POST") {
+    if (a) await env.KV.delete("ws:" + a.id);
+    return wsResp({ ok: true }, 200, wsCookie("0", 0));
+  }
+  if (!a) return wsResp({ error: "auth" }, 401);
+  if (p === "/web/api/state" && req.method === "GET") return wsResp(await wsState(env, a));
+  if (p === "/web/api/set" && req.method === "POST") {
+    if (req.headers.get("x-rx") !== "1") return wsResp({ error: "bad_request" }, 400);
+    let b;
+    try { b = await req.json(); } catch (e) { return wsResp({ error: "bad_request" }, 400); }
+    const ch = parseInt(b && b.ch, 10);
+    const on = !!(b && b.on);
+    const c = await wsDevs(env, a);
+    if (!c.devices.some((d) => d.ch === ch)) return wsResp({ error: "bad_channel" }, 400);
+    const ok = a.w === "1" ? await setCh(env, ch, on) : await setChHome(env, a.h, a.rec, ch, on);
+    return wsResp({ ok }, ok ? 200 : 502);
+  }
+  return wsResp({ error: "not_found" }, 404);
+}
+
 export default {
   async fetch(req, env) {
     const u = new URL(req.url);
@@ -726,6 +839,7 @@ export default {
     if (u.pathname === "/home/activate") return homeActivate(req, env);
     if (u.pathname === "/home/addphone") return homeAddPhone(req, env);
     if (u.pathname === "/admin/delhome") return adminDelHome(req, env);
+    if (u.pathname === "/web" || u.pathname.startsWith("/web/")) return webRoute(req, env, u);
     return new Response("Not found", { status: 404 });
   }
 };
