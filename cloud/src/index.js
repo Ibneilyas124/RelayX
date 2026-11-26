@@ -771,6 +771,25 @@ async function wsState(env, a) {
   return { room: c.room, owner: a.w === "1", devices: out };
 }
 
+async function wsTimer(env, a, ch, sec, on) {
+  const esp = a.w === "1" ? ESP : a.rec.esp;
+  const tok = a.w === "1" ? env.ESP32_TOKEN : a.rec.token;
+  if (!tok) return false;
+  try {
+    const r = await fetch(PUBLISH_URL, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: "Basic " + btoa(env.EMQX_API_ID + ":" + env.EMQX_API_SECRET)
+      },
+      body: JSON.stringify({ topic: `ibn/${esp}/tmr/${ch}`, payload: `${tok}:${sec}:${on ? 1 : 0}`, qos: 1 })
+    });
+    return r.ok;
+  } catch (e) {
+    return false;
+  }
+}
+
 async function webRoute(req, env, u) {
   const p = u.pathname;
   if (p === "/web" || p === "/web/") {
@@ -802,6 +821,19 @@ async function webRoute(req, env, u) {
     const c = await wsDevs(env, a);
     if (!c.devices.some((d) => d.ch === ch)) return wsResp({ error: "bad_channel" }, 400);
     const ok = a.w === "1" ? await setCh(env, ch, on) : await setChHome(env, a.h, a.rec, ch, on);
+    return wsResp({ ok }, ok ? 200 : 502);
+  }
+  if (p === "/web/api/timer" && req.method === "POST") {
+    if (req.headers.get("x-rx") !== "1") return wsResp({ error: "bad_request" }, 400);
+    let b;
+    try { b = await req.json(); } catch (e) { return wsResp({ error: "bad_request" }, 400); }
+    const ch = parseInt(b && b.ch, 10);
+    const sec = parseInt(b && b.sec, 10);
+    const on = !!(b && b.on);
+    const c = await wsDevs(env, a);
+    if (!c.devices.some((d) => d.ch === ch)) return wsResp({ error: "bad_channel" }, 400);
+    if (!(sec >= 0 && sec <= 86400)) return wsResp({ error: "bad_seconds" }, 400);
+    const ok = await wsTimer(env, a, ch, sec, on);
     return wsResp({ ok }, ok ? 200 : 502);
   }
   return wsResp({ error: "not_found" }, 404);
