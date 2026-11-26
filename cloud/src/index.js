@@ -925,6 +925,19 @@ async function webRoute(req, env, u) {
     const r = await wsSceneRun(env, a, valid);
     return wsResp({ ok: r.failed === 0, done: r.done, failed: r.failed }, r.failed === 0 ? 200 : 502);
   }
+  if (p === "/web/api/sched" && req.method === "GET") {
+    const esp = a.w === "1" ? ESP : a.rec.esp;
+    try {
+      const base = PUBLISH_URL.replace(/\/publish$/, "");
+      const r = await fetch(base + "/mqtt/retainer/message/" + encodeURIComponent("ibn/" + esp + "/sch/state"), {
+        headers: { authorization: "Basic " + btoa(env.EMQX_API_ID + ":" + env.EMQX_API_SECRET) }
+      });
+      const t = await r.text();
+      return wsResp({ status: r.status, body: t.slice(0, 700) });
+    } catch (e) {
+      return wsResp({ status: 0, body: "fetch_error" });
+    }
+  }
   return wsResp({ error: "not_found" }, 404);
 }
 
