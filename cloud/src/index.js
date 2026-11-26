@@ -623,6 +623,7 @@ async function adminDelHome(req, env) {
   if (rec.esp && (await env.KV.get("espmap:" + rec.esp)) === home) await env.KV.delete("espmap:" + rec.esp);
   for (let i = 1; i <= 8; i++) await env.KV.delete("hst:" + home + ":" + i);
   await env.KV.delete("wsc:" + home);
+  if (rec.esp) await env.KV.delete("sch:" + rec.esp);
   return json({ ok: true, acl, usr });
 }
 
@@ -843,6 +844,42 @@ async function wsSceneRun(env, a, acts) {
   return { done: r.filter(Boolean).length, failed: r.filter((x) => !x).length };
 }
 
+async function wsSchedSend(env, a, canon) {
+  const esp = a.w === "1" ? ESP : a.rec.esp;
+  const tok = a.w === "1" ? env.ESP32_TOKEN : a.rec.token;
+  if (!tok) return false;
+  try {
+    const r = await fetch(PUBLISH_URL, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: "Basic " + btoa(env.EMQX_API_ID + ":" + env.EMQX_API_SECRET)
+      },
+      body: JSON.stringify({ topic: `ibn/${esp}/sch/set`, payload: `${tok}:${canon}`, qos: 1 })
+    });
+    return r.ok;
+  } catch (e) {
+    return false;
+  }
+}
+
+async function schedHook(req, env) {
+  if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
+  const key = req.headers.get("x-hook-key") || "";
+  if (!env.STATE_HOOK_KEY || !(await same(key, env.STATE_HOOK_KEY))) return json({ error: "unauthorized" }, 401);
+  let b;
+  try { b = await req.json(); } catch (e) { return json({ error: "bad_request" }, 400); }
+  const m = /^ibn\/([A-Za-z0-9_-]{4,24})\/sch\/state$/.exec(String((b && b.topic) || ""));
+  const pl = String((b && b.payload) || "");
+  if (!m || !pl.startsWith("S:") || pl.length > 700) return json({ error: "bad_payload" }, 400);
+  const text = pl.slice(2);
+  if (!/^[0-9,;]*$/.test(text)) return json({ error: "bad_payload" }, 400);
+  const esp = m[1];
+  if (esp !== ESP && !(await env.KV.get("espmap:" + esp))) return json({ ok: true, skip: "unknown_esp" });
+  await putIfChanged(env, "sch:" + esp, "t:" + text);
+  return json({ ok: true });
+}
+
 async function webRoute(req, env, u) {
   const p = u.pathname;
   if (p === "/web" || p === "/web/") {
@@ -927,16 +964,30 @@ async function webRoute(req, env, u) {
   }
   if (p === "/web/api/sched" && req.method === "GET") {
     const esp = a.w === "1" ? ESP : a.rec.esp;
-    try {
-      const base = PUBLISH_URL.replace(/\/publish$/, "");
-      const r = await fetch(base + "/mqtt/retainer/message/" + encodeURIComponent("ibn/" + esp + "/sch/state"), {
-        headers: { authorization: "Basic " + btoa(env.EMQX_API_ID + ":" + env.EMQX_API_SECRET) }
-      });
-      const t = await r.text();
-      return wsResp({ status: r.status, body: t.slice(0, 700) });
-    } catch (e) {
-      return wsResp({ status: 0, body: "fetch_error" });
+    const v = (await env.KV.get("sch:" + esp)) || "";
+    const known = v.startsWith("t:");
+    return wsResp({ known, text: known ? v.slice(2) : "" });
+  }
+  if (p === "/web/api/sched" && req.method === "POST") {
+    if (req.headers.get("x-rx") !== "1") return wsResp({ error: "bad_request" }, 400);
+    let b;
+    try { b = await req.json(); } catch (e) { return wsResp({ error: "bad_request" }, 400); }
+    const text = typeof (b && b.text) === "string" ? b.text : null;
+    if (text === null) return wsResp({ error: "bad_request" }, 400);
+    const c = await wsDevs(env, a);
+    const chs = new Set(c.devices.map((d) => d.ch));
+    const parts = text.split(";").filter((x) => x !== "");
+    let bad = parts.length > 20 || text.length > 560;
+    for (const x of parts) {
+      const f = x.split(",");
+      if (f.length !== 5 || !f.every((n) => /^\d{1,3}$/.test(n))) { bad = true; break; }
+      const [h, m, d, ch, o] = f.map((n) => parseInt(n, 10));
+      if (h > 23 || m > 59 || d > 127 || !chs.has(ch) || (o !== 0 && o !== 1)) { bad = true; break; }
     }
+    if (bad) return wsResp({ error: "bad_schedule" }, 400);
+    const canon = parts.length ? parts.join(";") + ";" : "";
+    const ok = await wsSchedSend(env, a, canon);
+    return wsResp({ ok, text: canon }, ok ? 200 : 502);
   }
   return wsResp({ error: "not_found" }, 404);
 }
@@ -965,6 +1016,7 @@ export default {
     if (u.pathname === "/oauth/token") return token(req, env);
     if (u.pathname === "/fulfillment") return fulfillment(req, env);
     if (u.pathname === "/state-hook") return stateHook(req, env);
+    if (u.pathname === "/sched-hook") return schedHook(req, env);
     if (u.pathname === "/admin/config") return adminConfig(req, env);
     if (u.pathname === "/admin/newkey") return adminNewKey(req, env);
     if (u.pathname === "/admin/listkeys") return adminListKeys(req, env);
