@@ -967,6 +967,32 @@ async function webRoute(req, env, u) {
     const r = await wsSceneRun(env, a, valid);
     return wsResp({ ok: r.failed === 0, done: r.done, failed: r.failed }, r.failed === 0 ? 200 : 502);
   }
+  if (p === "/web/api/rename" && req.method === "POST") {
+    if (req.headers.get("x-rx") !== "1") return wsResp({ error: "bad_request" }, 400);
+    let b;
+    try { b = await req.json(); } catch (e) { return wsResp({ error: "bad_request" }, 400); }
+    const room = String((b && b.room) || "").trim();
+    const names = b && b.names && typeof b.names === "object" ? b.names : null;
+    if (!room || room.length > 40 || !names) return wsResp({ error: "bad_names" }, 400);
+    const c = await wsDevs(env, a);
+    const devices = [];
+    for (const d of c.devices) {
+      const k = String(d.ch);
+      const nm = Object.prototype.hasOwnProperty.call(names, k) ? String(names[k]).trim() : String(d.name);
+      if (!nm || nm.length > 30) return wsResp({ error: "bad_names" }, 400);
+      devices.push({ ch: d.ch, type: d.type, name: nm });
+    }
+    const cfg = { room, devices };
+    if (a.w === "1") {
+      await env.KV.put("cfg", JSON.stringify(cfg));
+    } else {
+      const rec = await homeRec(env, a.h);
+      if (!rec) return wsResp({ error: "auth" }, 401);
+      rec.cfg = cfg;
+      await env.KV.put("home:" + a.h, JSON.stringify(rec));
+    }
+    return wsResp({ ok: true, cfg });
+  }
   if (p === "/web/api/sched" && req.method === "GET") {
     const esp = a.w === "1" ? ESP : a.rec.esp;
     const v = (await env.KV.get("sch:" + esp)) || "";

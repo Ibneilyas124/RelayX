@@ -64,6 +64,7 @@ select{padding:12px;margin:6px 0;border:1px solid var(--bd);border-radius:10px;b
 <div id="shl"></div>
 <div class="shb"><button class="c" id="shadd" disabled>+ Add schedule</button><button class="go sv" id="shsv" disabled>Save schedules</button></div>
 <div class="who" id="shinfo"></div></div>
+<div class="tm" id="nm"><h2>Names</h2><div class="who">Rename the room and its devices.</div><div id="nml"></div><div class="shb"><button class="go sv" id="nmsv" disabled>Save names</button></div><div class="who" id="nminfo"></div></div>
 <div class="msg" id="msg"></div></main></div></div>
 <script>
 (function(){
@@ -82,13 +83,23 @@ var b=document.createElement("button");b.className="t"+(on?" on":"");b.innerHTML
 var a=document.createElement("div");a.className="n";a.textContent=v.name;
 var s=document.createElement("div");s.className="s";s.textContent=on?"ON":"OFF";
 b.appendChild(a);b.appendChild(s);b.onclick=function(){tog(v.ch,on)};box.appendChild(b)});
-$("s1").textContent=d.devices.length;$("s2").textContent=n;fillSel(d)}
+$("s1").textContent=d.devices.length;$("s2").textContent=n;fillSel(d);nrender(d)}
 function load(){return fx("/web/api/state").then(function(r){if(r.status===401){show("l");return}return r.json().then(function(d){show("a");render(d)})}).catch(function(){})}
 function tog(ch,on){pend[ch]={on:!on,t:Date.now()};if(last)render(last);
 fx("/web/api/set",{ch:ch,on:!on}).then(function(r){if(!r.ok){delete pend[ch];msg("Couldn't reach the controller. Try again.");if(last)render(last)}}).catch(function(){delete pend[ch];msg("No connection.");if(last)render(last)})}
 function out(){try{localStorage.removeItem("rxt")}catch(e){}fx("/web/logout",{}).then(function(){show("l")})}
 $("go").onclick=function(){$("lerr").textContent="";fx("/web/login",{esp:$("esp").value,token:$("tok").value}).then(function(r){if(r.ok){$("tok").value="";load();sload();shload()}else{$("lerr").textContent=r.status===429?"Too many attempts. Try again in an hour.":"Wrong ID or token. Try again."}}).catch(function(){$("lerr").textContent="No connection."})};
 $("tok").onkeydown=function(e){if(e.key==="Enter")$("go").click()};
+var nmDirty=false;
+function nrender(d){var b=$("nml"),ae=document.activeElement;if(nmDirty||(ae&&ae.tagName==="INPUT"&&b.contains(ae)))return;b.textContent="";
+var r=document.createElement("div");r.className="row";var rl=document.createElement("span");rl.className="who";rl.textContent="Room";var ri=document.createElement("input");ri.id="nmroom";ri.maxLength=40;ri.value=d.room;r.appendChild(rl);r.appendChild(ri);b.appendChild(r);
+d.devices.forEach(function(v){var q=document.createElement("div");q.className="row";var l=document.createElement("span");l.className="who";l.textContent="Switch "+v.ch;var i=document.createElement("input");i.className="nmi";i.maxLength=30;i.setAttribute("data-ch",String(v.ch));i.value=v.name;q.appendChild(l);q.appendChild(i);b.appendChild(q)});
+b.oninput=function(){nmDirty=true;$("nmsv").disabled=false}}
+$("nmsv").onclick=function(){var names={},ok=true,rm=$("nmroom").value.trim();
+Array.prototype.forEach.call(document.querySelectorAll("#nml .nmi"),function(i){var t=i.value.trim();if(!t)ok=false;names[i.getAttribute("data-ch")]=t});
+if(!rm||!ok){msg("Names cannot be empty.");return}
+$("nmsv").disabled=true;
+fx("/web/api/rename",{room:rm,names:names}).then(function(r){if(r.ok){nmDirty=false;$("nminfo").textContent="Saved. For Google Home say: Hey Google, sync my devices.";msg("Names saved.",true);load()}else{$("nmsv").disabled=false;msg("Could not save names.")}}).catch(function(){$("nmsv").disabled=false;msg("No connection.")})};
 $("out1").onclick=out;$("out2").onclick=out;
 function fillSel(d){var s=$("tch");if(s.options.length===d.devices.length)return;var cur=s.value;s.textContent="";d.devices.forEach(function(v){var o=document.createElement("option");o.value=v.ch;o.textContent=v.name;s.appendChild(o)});if(cur)s.value=cur}
 function tget(){try{return JSON.parse(localStorage.getItem("rxt")||"{}")}catch(e){return {}}}
