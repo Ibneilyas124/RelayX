@@ -30,6 +30,19 @@ select{padding:12px;margin:6px 0;border:1px solid var(--bd);border-radius:10px;b
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.row>*{flex:1;min-width:120px}.row .who{flex:0 0 auto;min-width:0}.row .go{width:auto}
 .c{padding:8px 12px;border:1px solid var(--bd);border-radius:20px;background:var(--bg);color:var(--tx);cursor:pointer;font:inherit;flex:0 0 auto;min-width:0}
 .tb{background:#1E7FE0}.cx{background:none;border:1px solid #E24B4A;color:#E24B4A}.sv{background:#7C4DDB}.al{background:#E24B4A}
+.sch{max-width:520px}
+.shr{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 0;border-top:1px solid var(--bd);margin-top:8px}
+.shr input,.shr select{width:auto;margin:0;padding:9px 10px;min-width:0;color-scheme:light dark}
+.shti{order:1}.shdv{order:2;flex:1 1 90px}.shon{order:3}
+.shx{order:4;margin-left:auto;background:none;border:0;color:#E24B4A;font:inherit;font-size:22px;line-height:1;cursor:pointer;padding:4px 8px}
+.shd{order:5;flex:1 1 100%;display:flex;gap:4px}
+.dy{flex:1;min-width:0;padding:8px 0;border:1px solid var(--bd);border-radius:10px;background:var(--bg);color:var(--mut);font:inherit;font-size:12px;cursor:pointer}
+.dy.o{background:#7C4DDB;border-color:#7C4DDB;color:#fff}
+.shb{display:flex;gap:8px;align-items:center;margin-top:12px}
+.shb .go{width:auto;margin:0;padding:10px 18px}
+.go:disabled,.c:disabled{opacity:.45;cursor:not-allowed}
+.shx:focus-visible,.dy:focus-visible{outline:2px solid #7CFFC0;outline-offset:2px}
+@media(min-width:900px){.sch{max-width:720px}.shd{order:2;flex:0 0 auto}.shdv{order:3}.shon{order:4}.shx{order:5}.dy{flex:none;width:36px}}
 </style></head><body>
 <div id="login" hidden><div class="box"><div class="logo" style="color:var(--tx)">Relay<b style="color:#12A150">X</b></div><div class="sub" style="color:#12A150">HOME AUTOMATION</div>
 <input id="esp" placeholder="Controller ID" autocomplete="username"><input id="tok" type="password" placeholder="Controller token" autocomplete="current-password">
@@ -47,6 +60,10 @@ select{padding:12px;margin:6px 0;border:1px solid var(--bd);border-radius:10px;b
 <div class="row"><button class="c" data-m="15">15 min</button><button class="c" data-m="30">30 min</button><button class="c" data-m="60">1 h</button><button class="c" data-m="120">2 h</button></div>
 <div class="row"><button class="go tb" id="tgo">Start timer</button><button class="go cx" id="tcx">Cancel timer</button></div>
 <div class="who" id="tinfo"></div></div>
+<div class="tm sch" id="sch"><h2>Schedules</h2><div class="who">The controller runs these by its own clock. Up to 20; saving replaces the whole list.</div>
+<div id="shl"></div>
+<div class="shb"><button class="c" id="shadd" disabled>+ Add schedule</button><button class="go sv" id="shsv" disabled>Save schedules</button></div>
+<div class="who" id="shinfo"></div></div>
 <div class="msg" id="msg"></div></main></div></div>
 <script>
 (function(){
@@ -70,7 +87,7 @@ function load(){return fx("/web/api/state").then(function(r){if(r.status===401){
 function tog(ch,on){pend[ch]={on:!on,t:Date.now()};if(last)render(last);
 fx("/web/api/set",{ch:ch,on:!on}).then(function(r){if(!r.ok){delete pend[ch];msg("Couldn't reach the controller. Try again.");if(last)render(last)}}).catch(function(){delete pend[ch];msg("No connection.");if(last)render(last)})}
 function out(){try{localStorage.removeItem("rxt")}catch(e){}fx("/web/logout",{}).then(function(){show("l")})}
-$("go").onclick=function(){$("lerr").textContent="";fx("/web/login",{esp:$("esp").value,token:$("tok").value}).then(function(r){if(r.ok){$("tok").value="";load();sload()}else{$("lerr").textContent=r.status===429?"Too many attempts. Try again in an hour.":"Wrong ID or token. Try again."}}).catch(function(){$("lerr").textContent="No connection."})};
+$("go").onclick=function(){$("lerr").textContent="";fx("/web/login",{esp:$("esp").value,token:$("tok").value}).then(function(r){if(r.ok){$("tok").value="";load();sload();shload()}else{$("lerr").textContent=r.status===429?"Too many attempts. Try again in an hour.":"Wrong ID or token. Try again."}}).catch(function(){$("lerr").textContent="No connection."})};
 $("tok").onkeydown=function(e){if(e.key==="Enter")$("go").click()};
 $("out1").onclick=out;$("out2").onclick=out;
 function fillSel(d){var s=$("tch");if(s.options.length===d.devices.length)return;var cur=s.value;s.textContent="";d.devices.forEach(function(v){var o=document.createElement("option");o.value=v.ch;o.textContent=v.name;s.appendChild(o)});if(cur)s.value=cur}
@@ -88,7 +105,45 @@ function srender(){var b=$("scn");b.textContent="";var row=document.createElemen
 function sedit(b){var d=last?last.devices:[];sc.forEach(function(s,i){var c=document.createElement("div");c.className="tm";var n=document.createElement("input");n.value=s.name;n.maxLength=24;n.placeholder="Scene name";n.oninput=function(){s.name=n.value};c.appendChild(n);d.forEach(function(v){var r=document.createElement("div");r.className="row";var l=document.createElement("span");l.textContent=v.name;var se=document.createElement("select");[["","Leave"],["1","ON"],["0","OFF"]].forEach(function(o){var op=document.createElement("option");op.value=o[0];op.textContent=o[1];se.appendChild(op)});var cur=s.acts[String(v.ch)];se.value=cur===1?"1":cur===0?"0":"";se.onchange=function(){if(se.value==="")delete s.acts[String(v.ch)];else s.acts[String(v.ch)]=parseInt(se.value,10)};r.appendChild(l);r.appendChild(se);c.appendChild(r)});var x=document.createElement("button");x.className="go cx";x.textContent="Delete scene";x.onclick=function(){sc.splice(i,1);srender()};c.appendChild(x);b.appendChild(c)});var ad=document.createElement("button");ad.className="c";ad.textContent="+ New scene";ad.onclick=function(){if(sc.length>=8){msg("Up to 8 scenes.");return}sc.push({id:"",name:"",acts:{}});srender()};b.appendChild(ad);var sv=document.createElement("button");sv.className="go tb";sv.textContent="Save scenes";sv.onclick=ssave;b.appendChild(sv)}
 function ssave(){var bad=sc.some(function(s){return !s.name.trim()||!Object.keys(s.acts).length});if(bad){msg("Each scene needs a name and at least one device.");return}fx("/web/api/scenes",{scenes:sc}).then(function(r){return r.ok?r.json():null}).then(function(d){if(d){sc=d.scenes;edit=false;srender();msg("Scenes saved.",true)}else msg("Couldn\u2019t save. Try again.")}).catch(function(){msg("No connection.")})}
 function srun(id){fx("/web/api/scene",{id:id}).then(function(r){msg(r.ok?"Scene done.":"Some devices didn\u2019t respond. Try again.",r.ok);if(r.ok)load()}).catch(function(){msg("No connection.")})}
-sload();
+var sh=[],shK=false,shBusy=false,shDays=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+function shp(n){return (n<10?"0":"")+n}
+function shpar(t){var o=[];String(t||"").split(";").forEach(function(x){if(!x)return;var f=x.split(",");if(f.length!==5)return;var n=f.map(function(v){return parseInt(v,10)});if(n.some(function(v){return isNaN(v)}))return;o.push({h:n[0],m:n[1],d:n[2],ch:n[3],on:n[4]})});return o}
+function shkey(r){return r.h+","+r.m+","+r.d+","+r.ch+","+r.on}
+function shtxt(a){return a.map(shkey).join(";")+(a.length?";":"")}
+function shnorm(t){return shpar(t).map(shkey).sort().join(";")}
+function shinfo(t){$("shinfo").textContent=t}
+function shbtn(){$("shsv").disabled=!shK||shBusy;$("shadd").disabled=!shK||shBusy}
+function shdone(t){shBusy=false;shbtn();shinfo(t||"")}
+function shrender(){var b=$("shl");b.textContent="";var dv=last?last.devices:[];
+if(!shK){shinfo("The controller hasn\u2019t reported its list yet. Reconnect it or change a schedule in the app, then reload this page.");shbtn();return}
+if(!sh.length){var e=document.createElement("div");e.className="who";e.textContent="No schedules yet.";b.appendChild(e)}
+sh.forEach(function(r,i){var w=document.createElement("div");w.className="shr";
+var ti=document.createElement("input");ti.type="time";ti.className="shti";ti.value=r.h===null?"":shp(r.h)+":"+shp(r.m);
+ti.oninput=function(){var v=ti.value;if(/^\d\d:\d\d$/.test(v)){r.h=parseInt(v.slice(0,2),10);r.m=parseInt(v.slice(3),10)}else{r.h=null;r.m=null}};
+var se=document.createElement("select");se.className="shdv";var has=false;
+dv.forEach(function(v){var o=document.createElement("option");o.value=v.ch;o.textContent=v.name;se.appendChild(o);if(String(v.ch)===String(r.ch))has=true});
+if(!has){var o2=document.createElement("option");o2.value=r.ch;o2.textContent="Channel "+r.ch;se.appendChild(o2)}
+se.value=String(r.ch);se.onchange=function(){r.ch=parseInt(se.value,10)};
+var ac=document.createElement("select");ac.className="shon";[["0","Turn OFF"],["1","Turn ON"]].forEach(function(o){var op=document.createElement("option");op.value=o[0];op.textContent=o[1];ac.appendChild(op)});
+ac.value=String(r.on);ac.onchange=function(){r.on=parseInt(ac.value,10)};
+var x=document.createElement("button");x.className="shx";x.textContent="\u00d7";x.setAttribute("aria-label","Delete schedule");x.onclick=function(){sh.splice(i,1);shrender()};
+var d=document.createElement("div");d.className="shd";
+shDays.forEach(function(n,j){var c=document.createElement("button");c.className="dy"+(r.d&(1<<j)?" o":"");c.textContent=n;c.onclick=function(){r.d^=(1<<j);c.className="dy"+(r.d&(1<<j)?" o":"")};d.appendChild(c)});
+w.appendChild(ti);w.appendChild(se);w.appendChild(ac);w.appendChild(x);w.appendChild(d);b.appendChild(w)});
+shbtn()}
+function shload(){return (last?Promise.resolve():load()).then(function(){return fx("/web/api/sched")}).then(function(r){return r.ok?r.json():null}).then(function(d){shK=!!(d&&d.known);sh=shK?shpar(d.text):[];shinfo("");shrender()}).catch(function(){})}
+function shpoll(want,n){fx("/web/api/sched").then(function(r){return r.ok?r.json():null}).then(function(d){
+if(d&&d.known&&shnorm(d.text)===want){shdone("Controller confirmed.");msg("Schedules saved.",true);return}
+if(n>=10){shdone("Sent. The controller hasn\u2019t confirmed yet. Reload this page in a minute to check.");return}
+setTimeout(function(){shpoll(want,n+1)},3000)}).catch(function(){if(n>=10){shdone("No connection.");return}setTimeout(function(){shpoll(want,n+1)},3000)})}
+$("shadd").onclick=function(){if(sh.length>=20){msg("Up to 20 schedules.");return}var dv=last?last.devices:[];if(!dv.length){msg("No devices yet.");return}sh.push({h:7,m:0,d:127,ch:dv[0].ch,on:0});shrender()};
+$("shsv").onclick=function(){for(var i=0;i<sh.length;i++){var q=sh[i];if(q.h===null||q.m===null||!(q.d>0)){msg("Each schedule needs a time and at least one day.");return}}
+var t=shtxt(sh);shBusy=true;shbtn();shinfo("Sending\u2026");
+fx("/web/api/sched",{text:t}).then(function(r){
+if(r.status===400){shdone("");msg("Couldn\u2019t save. Check the times, days and devices.");return}
+if(!r.ok){shdone("");msg("Couldn\u2019t reach the controller. Try again.");return}
+shinfo("Sent. Waiting for the controller\u2026");shpoll(shnorm(t),0)}).catch(function(){shdone("");msg("No connection.")})};
+sload();shload();
 setInterval(function(){if(!document.hidden&&!$("app").hidden)load()},8000);
 load()})();
 </script></body></html>`;
