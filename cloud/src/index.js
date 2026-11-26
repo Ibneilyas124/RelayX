@@ -622,6 +622,7 @@ async function adminDelHome(req, env) {
   if (typeof rec.key === "string" && /^IBN-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/.test(rec.key) && (await env.KV.get("akey:" + rec.key)) === "used:" + home) await env.KV.delete("akey:" + rec.key);
   if (rec.esp && (await env.KV.get("espmap:" + rec.esp)) === home) await env.KV.delete("espmap:" + rec.esp);
   for (let i = 1; i <= 8; i++) await env.KV.delete("hst:" + home + ":" + i);
+  await env.KV.delete("wsc:" + home);
   return json({ ok: true, acl, usr });
 }
 
@@ -790,6 +791,58 @@ async function wsTimer(env, a, ch, sec, on) {
   }
 }
 
+function wsSceneKey(a) {
+  return "wsc:" + (a.w === "1" ? "o" : a.h);
+}
+
+async function wsSceneList(env, a) {
+  try {
+    const raw = await env.KV.get(wsSceneKey(a));
+    const sc = raw ? JSON.parse(raw) : [];
+    return Array.isArray(sc) ? sc : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function wsScenesClean(b, devs) {
+  if (!b || !Array.isArray(b.scenes) || b.scenes.length > 8) return null;
+  const chs = new Set(devs.map((d) => d.ch));
+  const seen = new Set();
+  const out = [];
+  for (const sc of b.scenes) {
+    const name = String((sc && sc.name) || "").trim();
+    if (!name || name.length > 24) return null;
+    const acts = {};
+    let n = 0;
+    const src = (sc && sc.acts && typeof sc.acts === "object") ? sc.acts : {};
+    for (const k of Object.keys(src)) {
+      const ch = parseInt(k, 10);
+      if (!chs.has(ch) || String(ch) !== k) return null;
+      const v = src[k];
+      if (v !== 0 && v !== 1) return null;
+      acts[k] = v;
+      n++;
+    }
+    if (!n) return null;
+    let id = String((sc && sc.id) || "");
+    if (!/^[0-9a-f]{8}$/.test(id) || seen.has(id)) id = hex(4);
+    seen.add(id);
+    out.push({ id, name, acts });
+  }
+  return out;
+}
+
+async function wsSceneRun(env, a, acts) {
+  const jobs = Object.keys(acts).map((k) => {
+    const ch = parseInt(k, 10);
+    const on = acts[k] === 1;
+    return a.w === "1" ? setCh(env, ch, on) : setChHome(env, a.h, a.rec, ch, on);
+  });
+  const r = await Promise.all(jobs);
+  return { done: r.filter(Boolean).length, failed: r.filter((x) => !x).length };
+}
+
 async function webRoute(req, env, u) {
   const p = u.pathname;
   if (p === "/web" || p === "/web/") {
@@ -835,6 +888,42 @@ async function webRoute(req, env, u) {
     if (!(sec >= 0 && sec <= 86400)) return wsResp({ error: "bad_seconds" }, 400);
     const ok = await wsTimer(env, a, ch, sec, on);
     return wsResp({ ok }, ok ? 200 : 502);
+  }
+  if (p === "/web/api/scenes" && req.method === "GET") {
+    return wsResp({ scenes: await wsSceneList(env, a) });
+  }
+  if (p === "/web/api/scenes" && req.method === "POST") {
+    if (req.headers.get("x-rx") !== "1") return wsResp({ error: "bad_request" }, 400);
+    let b;
+    try { b = await req.json(); } catch (e) { return wsResp({ error: "bad_request" }, 400); }
+    const c = await wsDevs(env, a);
+    const clean = wsScenesClean(b, c.devices);
+    if (!clean) return wsResp({ error: "bad_scenes" }, 400);
+    await env.KV.put(wsSceneKey(a), JSON.stringify(clean));
+    return wsResp({ ok: true, scenes: clean });
+  }
+  if (p === "/web/api/scene" && req.method === "POST") {
+    if (req.headers.get("x-rx") !== "1") return wsResp({ error: "bad_request" }, 400);
+    let b;
+    try { b = await req.json(); } catch (e) { return wsResp({ error: "bad_request" }, 400); }
+    const id = String((b && b.id) || "");
+    const c = await wsDevs(env, a);
+    let acts = null;
+    if (id === "alloff") {
+      acts = {};
+      for (const d of c.devices) acts[String(d.ch)] = 0;
+    } else {
+      const f = (await wsSceneList(env, a)).find((x) => x && x.id === id);
+      if (f && f.acts) acts = f.acts;
+    }
+    if (!acts) return wsResp({ error: "not_found" }, 404);
+    const valid = {};
+    for (const k of Object.keys(acts)) {
+      if (c.devices.some((d) => String(d.ch) === k)) valid[k] = acts[k];
+    }
+    if (!Object.keys(valid).length) return wsResp({ error: "not_found" }, 404);
+    const r = await wsSceneRun(env, a, valid);
+    return wsResp({ ok: r.failed === 0, done: r.done, failed: r.failed }, r.failed === 0 ? 200 : 502);
   }
   return wsResp({ error: "not_found" }, 404);
 }
