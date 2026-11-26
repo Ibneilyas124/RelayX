@@ -398,6 +398,7 @@ async function stateHook(req, env) {
   if (!env.STATE_HOOK_KEY || !(await same(key, env.STATE_HOOK_KEY))) return json({ error: "unauthorized" }, 401);
   let b;
   try { b = await req.json(); } catch (e) { return json({ error: "bad_request" }, 400); }
+  if (b && typeof b.topic === "string" && b.topic.endsWith("/sch/state")) return schedStore(env, b);
   let p = b && b.payload !== undefined ? b.payload : b;
   if (typeof p === "string") { try { p = JSON.parse(p); } catch (e) { return json({ error: "bad_payload" }, 400); } }
   if (!p || typeof p.id !== "string" || !Array.isArray(p.channels)) return json({ error: "bad_payload" }, 400);
@@ -869,6 +870,10 @@ async function schedHook(req, env) {
   if (!env.STATE_HOOK_KEY || !(await same(key, env.STATE_HOOK_KEY))) return json({ error: "unauthorized" }, 401);
   let b;
   try { b = await req.json(); } catch (e) { return json({ error: "bad_request" }, 400); }
+  return schedStore(env, b);
+}
+
+async function schedStore(env, b) {
   const m = /^ibn\/([A-Za-z0-9_-]{4,24})\/sch\/state$/.exec(String((b && b.topic) || ""));
   const pl = String((b && b.payload) || "");
   if (!m || !pl.startsWith("S:") || pl.length > 700) return json({ error: "bad_payload" }, 400);
