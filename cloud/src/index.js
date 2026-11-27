@@ -392,6 +392,16 @@ async function putIfChanged(env, key, val) {
   if (old !== val) await env.KV.put(key, val);
 }
 
+async function onlineStore(env, b) {
+  const m = /^ibn\/([A-Za-z0-9_-]{4,24})\/online$/.exec(String((b && b.topic) || ""));
+  const pl = String((b && b.payload) || "").trim();
+  if (!m || (pl !== "0" && pl !== "1")) return json({ error: "bad_payload" }, 400);
+  const esp = m[1];
+  if (esp !== ESP && !(await env.KV.get("espmap:" + esp))) return json({ ok: true, skip: "unknown_esp" });
+  await putIfChanged(env, "onl:" + esp, pl);
+  return json({ ok: true });
+}
+
 async function stateHook(req, env) {
   if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
   const key = req.headers.get("x-hook-key") || "";
@@ -399,6 +409,7 @@ async function stateHook(req, env) {
   let b;
   try { b = await req.json(); } catch (e) { return json({ error: "bad_request" }, 400); }
   if (b && typeof b.topic === "string" && b.topic.endsWith("/sch/state")) return schedStore(env, b);
+  if (b && typeof b.topic === "string" && b.topic.endsWith("/online")) return onlineStore(env, b);
   let p = b && b.payload !== undefined ? b.payload : b;
   if (typeof p === "string") { try { p = JSON.parse(p); } catch (e) { return json({ error: "bad_payload" }, 400); } }
   if (!p || typeof p.id !== "string" || !Array.isArray(p.channels)) return json({ error: "bad_payload" }, 400);
@@ -406,10 +417,12 @@ async function stateHook(req, env) {
     if (!/^[A-Za-z0-9_-]{4,24}$/.test(p.id)) return json({ error: "bad_payload" }, 400);
     const h = await env.KV.get("espmap:" + p.id);
     if (!h) return json({ ok: true, skip: "unknown_esp" });
+    await putIfChanged(env, "onl:" + p.id, "1");
     const m = Math.min(p.channels.length, 8);
     for (let i = 0; i < m; i++) await putIfChanged(env, "hst:" + h + ":" + (i + 1), p.channels[i] ? "1" : "0");
     return json({ ok: true, home: true });
   }
+  await putIfChanged(env, "onl:" + p.id, "1");
   const n = Math.min(p.channels.length, 4);
   for (let i = 0; i < n; i++) await putIfChanged(env, "st:" + (i + 1), p.channels[i] ? "1" : "0");
   const rs = await reportState(env, p.channels);
@@ -773,7 +786,8 @@ async function wsState(env, a) {
     const k = a.w === "1" ? "st:" + d.ch : "hst:" + a.h + ":" + d.ch;
     out.push({ ch: d.ch, name: d.name, type: String(d.type || ""), on: (await env.KV.get(k)) === "1" });
   }
-  return { room: c.room, owner: a.w === "1", devices: out };
+  const ov = await env.KV.get("onl:" + (a.w === "1" ? ESP : a.rec.esp));
+  return { room: c.room, owner: a.w === "1", online: ov === "1" ? true : ov === "0" ? false : null, devices: out };
 }
 
 async function wsTimer(env, a, ch, sec, on) {
@@ -872,6 +886,7 @@ async function schedHook(req, env) {
   if (!env.STATE_HOOK_KEY || !(await same(key, env.STATE_HOOK_KEY))) return json({ error: "unauthorized" }, 401);
   let b;
   try { b = await req.json(); } catch (e) { return json({ error: "bad_request" }, 400); }
+  if (b && typeof b.topic === "string" && b.topic.endsWith("/online")) return onlineStore(env, b);
   return schedStore(env, b);
 }
 

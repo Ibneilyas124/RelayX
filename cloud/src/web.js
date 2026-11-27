@@ -77,7 +77,7 @@ function show(w){$("login").hidden=w!=="l";$("app").hidden=w!=="a"}
 function fx(p,body){var o={credentials:"same-origin",headers:{"content-type":"application/json","x-rx":"1"}};if(body){o.method="POST";o.body=JSON.stringify(body)}return fetch(p,o)}
 function msg(t,g){var e=$("msg");e.style.color=g?"#12A150":"";e.textContent=t;setTimeout(function(){e.textContent=""},4000)}
 function render(d){
-last=d;$("room").textContent=d.room;var who=d.owner?"Owner":"Home";$("who").textContent="Signed in as "+who;$("s3").textContent=who;
+last=d;$("room").textContent=d.room;var who=d.owner?"Owner":"Home";var ol=d.online===true?"online":d.online===false?"offline":"status unknown";$("who").textContent="Signed in as "+who+" - Controller "+ol;$("who").style.color=d.online===true?"#12A150":d.online===false?"#D93025":"";$("s3").textContent=who;
 var n=0,box=$("tiles");box.textContent="";
 d.devices.forEach(function(v){var on=v.on,q=pend[v.ch];if(q&&Date.now()-q.t<8000)on=q.on;if(on)n++;
 var b=document.createElement("button");b.className="t"+(on?" on":"");b.innerHTML=svg(kind(v.type));
