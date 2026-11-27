@@ -717,6 +717,8 @@ async function wsAuth(req, env) {
   if (!raw) return null;
   let s;
   try { s = JSON.parse(raw); } catch (e) { return null; }
+  const rv = parseInt((await env.KV.get("wsv:" + s.w)) || "0", 10);
+  if (rv && (s.c || 0) <= rv) return null;
   const o = { id: m[1], w: s.w, rec: null, h: "" };
   if (s.w !== "1") {
     o.h = String(s.w).slice(2);
@@ -724,7 +726,7 @@ async function wsAuth(req, env) {
     if (!o.rec) return null;
   }
   if (Date.now() - (s.t || 0) > 86400000) {
-    await env.KV.put("ws:" + m[1], JSON.stringify({ w: s.w, t: Date.now() }), { expirationTtl: WSTTL });
+    await env.KV.put("ws:" + m[1], JSON.stringify({ w: s.w, t: Date.now(), c: s.c || 0 }), { expirationTtl: WSTTL });
   }
   return o;
 }
@@ -755,7 +757,7 @@ async function wsLogin(req, env) {
     return wsResp({ error: "invalid" }, 403);
   }
   const id = hex(16);
-  await env.KV.put("ws:" + id, JSON.stringify({ w, t: Date.now() }), { expirationTtl: WSTTL });
+  await env.KV.put("ws:" + id, JSON.stringify({ w, t: Date.now(), c: Date.now() }), { expirationTtl: WSTTL });
   return wsResp({ ok: true }, 200, wsCookie(id, WSTTL));
 }
 
@@ -906,6 +908,12 @@ async function webRoute(req, env, u) {
     return wsResp({ ok: true }, 200, wsCookie("0", 0));
   }
   if (!a) return wsResp({ error: "auth" }, 401);
+  if (p === "/web/api/signoutall" && req.method === "POST") {
+    if (req.headers.get("x-rx") !== "1") return wsResp({ error: "bad_request" }, 400);
+    await env.KV.put("wsv:" + a.w, String(Date.now()), { expirationTtl: WSTTL });
+    await env.KV.delete("ws:" + a.id);
+    return wsResp({ ok: true }, 200, wsCookie("0", 0));
+  }
   if (p === "/web/api/state" && req.method === "GET") return wsResp(await wsState(env, a));
   if (p === "/web/api/set" && req.method === "POST") {
     if (req.headers.get("x-rx") !== "1") return wsResp({ error: "bad_request" }, 400);

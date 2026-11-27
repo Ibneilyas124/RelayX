@@ -65,6 +65,7 @@ select{padding:12px;margin:6px 0;border:1px solid var(--bd);border-radius:10px;b
 <div class="shb"><button class="c" id="shadd" disabled>+ Add schedule</button><button class="go sv" id="shsv" disabled>Save schedules</button></div>
 <div class="who" id="shinfo"></div></div>
 <div class="tm" id="nm"><h2>Names</h2><div class="who">Rename the room and its devices.</div><div id="nml"></div><div class="shb"><button class="go sv" id="nmsv" disabled>Save names</button></div><div class="who" id="nminfo"></div></div>
+<div class="tm" id="sec"><h2>Security</h2><div class="who">Signs out this browser and every other browser or device using this controller. The token is needed again.</div><div class="shb"><button class="go cx" id="soall">Sign out everywhere</button></div></div>
 <div class="msg" id="msg"></div></main></div></div>
 <script>
 (function(){
@@ -101,6 +102,7 @@ if(!rm||!ok){msg("Names cannot be empty.");return}
 $("nmsv").disabled=true;
 fx("/web/api/rename",{room:rm,names:names}).then(function(r){if(r.ok){nmDirty=false;$("nminfo").textContent="Saved. For Google Home say: Hey Google, sync my devices.";msg("Names saved.",true);load()}else{$("nmsv").disabled=false;msg("Could not save names.")}}).catch(function(){$("nmsv").disabled=false;msg("No connection.")})};
 $("out1").onclick=out;$("out2").onclick=out;
+$("soall").onclick=function(){if(!confirm("Sign out on all devices?"))return;fx("/web/api/signoutall",{}).then(function(r){if(r.ok){try{localStorage.removeItem("rxt")}catch(e){}show("l")}else msg("Could not sign out everywhere.")}).catch(function(){msg("No connection.")})};
 function fillSel(d){var s=$("tch");if(s.options.length===d.devices.length)return;var cur=s.value;s.textContent="";d.devices.forEach(function(v){var o=document.createElement("option");o.value=v.ch;o.textContent=v.name;s.appendChild(o)});if(cur)s.value=cur}
 function tget(){try{return JSON.parse(localStorage.getItem("rxt")||"{}")}catch(e){return {}}}
 function tput(o){try{localStorage.setItem("rxt",JSON.stringify(o))}catch(e){}}
