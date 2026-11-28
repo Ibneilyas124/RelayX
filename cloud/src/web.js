@@ -66,6 +66,7 @@ select{padding:12px;margin:6px 0;border:1px solid var(--bd);border-radius:10px;b
 <div class="who" id="shinfo"></div></div>
 <div class="tm" id="nm"><h2>Names</h2><div class="who">Rename the room and its devices.</div><div id="nml"></div><div class="shb"><button class="go sv" id="nmsv" disabled>Save names</button></div><div class="who" id="nminfo"></div></div>
 <div class="tm" id="sec"><h2>Security</h2><div class="who">Signs out this browser and every other browser or device using this controller. The token is needed again.</div><div class="shb"><button class="go cx" id="soall">Sign out everywhere</button></div></div>
+<div class="tm" id="ao"><h2>Auto-off</h2><div class="who">Switches a device OFF after it has been ON this long. 0 means never.</div><div id="aol"></div><div class="shb"><button class="go sv" id="aosv" disabled>Save auto-off</button></div><div class="who" id="aoinfo"></div></div>
 <div class="msg" id="msg"></div></main></div></div>
 <script>
 (function(){
@@ -73,7 +74,7 @@ var $=function(i){return document.getElementById(i)},pend={},last=null;
 var P={bulb:"M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0 0 12 3z",plug:"M9 2v5M15 2v5M7 7h10v4a5 5 0 0 1-10 0V7zM12 16v6",fan:"M12 10a2 2 0 1 0 0 4a2 2 0 1 0 0-4M12 10c0-4 1-7 4-7s2 5-4 7M14 12c4 0 7 1 7 4s-5 2-7-4M12 14c0 4-1 7-4 7s-2-5 4-7M10 12c-4 0-7-1-7-4s5-2 7 4",tv:"M5 5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM8 21h8",sw:"M8 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM12 7v4"};
 function kind(t){t=t.toLowerCase();return t.indexOf("light")>=0?"bulb":t.indexOf("fan")>=0?"fan":t.indexOf("outlet")>=0?"plug":t.indexOf("tv")>=0?"tv":"sw"}
 function svg(k){return '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+P[k]+'"/></svg>'}
-function show(w){$("login").hidden=w!=="l";$("app").hidden=w!=="a"}
+function show(w){if(w==="l"){aoDone=false;aoDirty=false}$("login").hidden=w!=="l";$("app").hidden=w!=="a"}
 function fx(p,body){var o={credentials:"same-origin",headers:{"content-type":"application/json","x-rx":"1"}};if(body){o.method="POST";o.body=JSON.stringify(body)}return fetch(p,o)}
 function msg(t,g){var e=$("msg");e.style.color=g?"#12A150":"";e.textContent=t;setTimeout(function(){e.textContent=""},4000)}
 function render(d){
@@ -84,7 +85,7 @@ var b=document.createElement("button");b.className="t"+(on?" on":"");b.innerHTML
 var a=document.createElement("div");a.className="n";a.textContent=v.name;
 var s=document.createElement("div");s.className="s";s.textContent=on?"ON":"OFF";
 b.appendChild(a);b.appendChild(s);b.onclick=function(){tog(v.ch,on)};box.appendChild(b)});
-$("s1").textContent=d.devices.length;$("s2").textContent=n;fillSel(d);nrender(d)}
+$("s1").textContent=d.devices.length;$("s2").textContent=n;fillSel(d);nrender(d);if(!aoDone){aoDone=true;aoload()}}
 function load(){return fx("/web/api/state").then(function(r){if(r.status===401){show("l");return}return r.json().then(function(d){show("a");render(d)})}).catch(function(){})}
 function tog(ch,on){pend[ch]={on:!on,t:Date.now()};if(last)render(last);
 fx("/web/api/set",{ch:ch,on:!on}).then(function(r){if(!r.ok){delete pend[ch];msg("Couldn't reach the controller. Try again.");if(last)render(last)}}).catch(function(){delete pend[ch];msg("No connection.");if(last)render(last)})}
@@ -101,6 +102,18 @@ Array.prototype.forEach.call(document.querySelectorAll("#nml .nmi"),function(i){
 if(!rm||!ok){msg("Names cannot be empty.");return}
 $("nmsv").disabled=true;
 fx("/web/api/rename",{room:rm,names:names}).then(function(r){if(r.ok){nmDirty=false;$("nminfo").textContent="Saved. For Google Home say: Hey Google, sync my devices.";msg("Names saved.",true);load()}else{$("nmsv").disabled=false;msg("Could not save names.")}}).catch(function(){$("nmsv").disabled=false;msg("No connection.")})};
+var aoDone=false,aoDirty=false;
+function aoload(){if(aoDirty)return;fx("/web/api/autooff").then(function(r){return r.ok?r.json():null}).then(function(d){if(!d||aoDirty)return;var b=$("aol");b.textContent="";
+if(!d.known){$("aoinfo").textContent="Waiting for the controller to report its auto-off settings. The controller needs the newest software.";$("aosv").disabled=true;return}
+$("aoinfo").textContent="";
+d.mins.forEach(function(m,i){var nm="Switch "+(i+1);if(last)last.devices.forEach(function(v){if(v.ch===i+1)nm=v.name});
+var q=document.createElement("div");q.className="row";var l=document.createElement("span");l.className="who";l.textContent=nm;var n=document.createElement("input");n.className="aoi";n.type="number";n.min="0";n.max="1440";n.setAttribute("inputmode","numeric");n.value=String(m);var u=document.createElement("span");u.className="who";u.textContent="min";q.appendChild(l);q.appendChild(n);q.appendChild(u);b.appendChild(q)});
+b.oninput=function(){aoDirty=true;$("aosv").disabled=false}}).catch(function(){})}
+$("aosv").onclick=function(){var mins=[],ok=true;
+Array.prototype.forEach.call(document.querySelectorAll("#aol .aoi"),function(i){var v=Number(i.value);if(i.value===""||!Number.isInteger(v)||v<0||v>1440)ok=false;mins.push(v)});
+if(!ok){msg("Minutes must be 0 to 1440.");return}
+$("aosv").disabled=true;
+fx("/web/api/autooff",{mins:mins}).then(function(r){if(r.ok){aoDirty=false;$("aoinfo").textContent="Saved. The controller applies it right away.";msg("Auto-off saved.",true);setTimeout(aoload,3000)}else{$("aosv").disabled=false;msg("Could not save auto-off.")}}).catch(function(){$("aosv").disabled=false;msg("No connection.")})};
 $("out1").onclick=out;$("out2").onclick=out;
 $("soall").onclick=function(){if(!confirm("Sign out on all devices?"))return;fx("/web/api/signoutall",{}).then(function(r){if(r.ok){try{localStorage.removeItem("rxt")}catch(e){}show("l")}else msg("Could not sign out everywhere.")}).catch(function(){msg("No connection.")})};
 function fillSel(d){var s=$("tch");if(s.options.length===d.devices.length)return;var cur=s.value;s.textContent="";d.devices.forEach(function(v){var o=document.createElement("option");o.value=v.ch;o.textContent=v.name;s.appendChild(o)});if(cur)s.value=cur}

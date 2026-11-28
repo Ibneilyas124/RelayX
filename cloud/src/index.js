@@ -392,6 +392,16 @@ async function putIfChanged(env, key, val) {
   if (old !== val) await env.KV.put(key, val);
 }
 
+async function aoStore(env, b) {
+  const m = /^ibn\/([A-Za-z0-9_-]{4,24})\/ao\/state$/.exec(String((b && b.topic) || ""));
+  const pl = String((b && b.payload) || "").trim();
+  if (!m || !/^A:[0-9]{1,4}(,[0-9]{1,4}){0,7}$/.test(pl)) return json({ error: "bad_payload" }, 400);
+  const esp = m[1];
+  if (esp !== ESP && !(await env.KV.get("espmap:" + esp))) return json({ ok: true, skip: "unknown_esp" });
+  await putIfChanged(env, "ao:" + esp, pl.slice(2));
+  return json({ ok: true });
+}
+
 async function onlineStore(env, b) {
   const m = /^ibn\/([A-Za-z0-9_-]{4,24})\/online$/.exec(String((b && b.topic) || ""));
   const pl = String((b && b.payload) || "").trim();
@@ -410,6 +420,7 @@ async function stateHook(req, env) {
   try { b = await req.json(); } catch (e) { return json({ error: "bad_request" }, 400); }
   if (b && typeof b.topic === "string" && b.topic.endsWith("/sch/state")) return schedStore(env, b);
   if (b && typeof b.topic === "string" && b.topic.endsWith("/online")) return onlineStore(env, b);
+  if (b && typeof b.topic === "string" && b.topic.endsWith("/ao/state")) return aoStore(env, b);
   let p = b && b.payload !== undefined ? b.payload : b;
   if (typeof p === "string") { try { p = JSON.parse(p); } catch (e) { return json({ error: "bad_payload" }, 400); } }
   if (!p || typeof p.id !== "string" || !Array.isArray(p.channels)) return json({ error: "bad_payload" }, 400);
@@ -908,6 +919,7 @@ async function schedHook(req, env) {
   let b;
   try { b = await req.json(); } catch (e) { return json({ error: "bad_request" }, 400); }
   if (b && typeof b.topic === "string" && b.topic.endsWith("/online")) return onlineStore(env, b);
+  if (b && typeof b.topic === "string" && b.topic.endsWith("/ao/state")) return aoStore(env, b);
   return schedStore(env, b);
 }
 
@@ -1036,6 +1048,41 @@ async function webRoute(req, env, u) {
       await env.KV.put("home:" + a.h, JSON.stringify(rec));
     }
     return wsResp({ ok: true, cfg });
+  }
+  if (p === "/web/api/autooff" && req.method === "GET") {
+    const esp = a.w === "1" ? ESP : a.rec.esp;
+    const v = (await env.KV.get("ao:" + esp)) || "";
+    return wsResp({ known: v !== "", mins: v ? v.split(",").map((x) => parseInt(x, 10)) : [] });
+  }
+  if (p === "/web/api/autooff" && req.method === "POST") {
+    if (req.headers.get("x-rx") !== "1") return wsResp({ error: "bad_request" }, 400);
+    let b;
+    try { b = await req.json(); } catch (e) { return wsResp({ error: "bad_request" }, 400); }
+    const esp = a.w === "1" ? ESP : a.rec.esp;
+    const tok = a.w === "1" ? env.ESP32_TOKEN : a.rec.token;
+    const cur = (await env.KV.get("ao:" + esp)) || "";
+    const mins = b && Array.isArray(b.mins) ? b.mins : null;
+    if (!tok || !cur || !mins) return wsResp({ error: "bad_request" }, 400);
+    if (mins.length !== cur.split(",").length) return wsResp({ error: "bad_request" }, 400);
+    const out = [];
+    for (const x of mins) {
+      const m = Number(x);
+      if (!Number.isInteger(m) || m < 0 || m > 1440) return wsResp({ error: "bad_minutes" }, 400);
+      out.push(m);
+    }
+    let ok = false;
+    try {
+      const r = await fetch(PUBLISH_URL, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: "Basic " + btoa(env.EMQX_API_ID + ":" + env.EMQX_API_SECRET)
+        },
+        body: JSON.stringify({ topic: `ibn/${esp}/ao/set`, payload: `${tok}:${out.join(",")}`, qos: 1 })
+      });
+      ok = r.ok;
+    } catch (e) {}
+    return wsResp({ ok }, ok ? 200 : 502);
   }
   if (p === "/web/api/sched" && req.method === "GET") {
     const esp = a.w === "1" ? ESP : a.rec.esp;
