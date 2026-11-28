@@ -779,6 +779,25 @@ async function wsDevs(env, a) {
   return a.rec.cfg && Array.isArray(a.rec.cfg.devices) ? a.rec.cfg : { room: "Room 1", devices: [] };
 }
 
+const OC = {};
+async function emqxOnline(env, esp) {
+  const c = OC[esp];
+  if (c && Date.now() - c.t < 15000) return c.v;
+  let v = null;
+  try {
+    const r = await fetch(PUBLISH_URL.replace(/\/publish$/, "/clients/") + encodeURIComponent("ibn-" + esp), {
+      headers: { authorization: "Basic " + btoa(env.EMQX_API_ID + ":" + env.EMQX_API_SECRET) }
+    });
+    if (r.status === 404) v = false;
+    else if (r.ok) {
+      const j = await r.json();
+      if (j && typeof j.connected === "boolean") v = j.connected;
+    }
+  } catch (e) {}
+  OC[esp] = { v, t: Date.now() };
+  return v;
+}
+
 async function wsState(env, a) {
   const c = await wsDevs(env, a);
   const out = [];
@@ -786,8 +805,10 @@ async function wsState(env, a) {
     const k = a.w === "1" ? "st:" + d.ch : "hst:" + a.h + ":" + d.ch;
     out.push({ ch: d.ch, name: d.name, type: String(d.type || ""), on: (await env.KV.get(k)) === "1" });
   }
-  const ov = await env.KV.get("onl:" + (a.w === "1" ? ESP : a.rec.esp));
-  return { room: c.room, owner: a.w === "1", online: ov === "1" ? true : ov === "0" ? false : null, devices: out };
+  const oe = a.w === "1" ? ESP : a.rec.esp;
+  const lv = await emqxOnline(env, oe);
+  const ov = await env.KV.get("onl:" + oe);
+  return { room: c.room, owner: a.w === "1", online: lv !== null ? lv : ov === "1" ? true : ov === "0" ? false : null, devices: out };
 }
 
 async function wsTimer(env, a, ch, sec, on) {
