@@ -11,6 +11,7 @@ String mqHost, mqUser, mqPass, mqBase;
 uint16_t mqPort = 8883;
 bool mqState[NMAX];
 bool mqNeedPublish = true;
+bool aoDirty = true;
 uint32_t mqNextTry = 0;
 int mqFails = 0;
 
@@ -29,6 +30,37 @@ void mqCallback(char* topic, byte* payload, unsigned int len) {
     long tsec = tm.substring(c1 + 1, c2).toInt();
     if (tsec < 0 || tsec > 86400) return;
     tmrSet(tn, (uint32_t)tsec, tm.substring(c2 + 1) == "1");
+    return;
+  }
+  if (t == mqBase + "/ao/set") {
+    String am;
+    for (unsigned int i = 0; i < len && i < 120; i++) am += (char)payload[i];
+    int c1 = am.indexOf(':');
+    if (c1 < 0 || am.substring(0, c1) != token) return;
+    String d = am.substring(c1 + 1);
+    int cm = 0;
+    for (unsigned int k = 0; k < d.length(); k++) if (d[k] == ',') cm++;
+    if (cm != N - 1 || N > NMAX) return;
+    long v[NMAX];
+    int n = 0, p = 0;
+    while (n < N) {
+      int q = d.indexOf(',', p);
+      String part = q < 0 ? d.substring(p) : d.substring(p, q);
+      part.trim();
+      if (part.length() == 0 || part.length() > 4) return;
+      for (unsigned int k = 0; k < part.length(); k++) if (part[k] < '0' || part[k] > '9') return;
+      v[n++] = part.toInt();
+      if (q < 0) break;
+      p = q + 1;
+    }
+    if (n != N) return;
+    for (int i = 0; i < n; i++) if (v[i] < 0 || v[i] > 1440) return;
+    for (int i = 0; i < n; i++) {
+      maxOnMin[i] = (uint16_t)v[i];
+      prefs.putUShort((String("mo") + String(i)).c_str(), maxOnMin[i]);
+      onSince[i] = 0;
+    }
+    aoDirty = true;
     return;
   }
   if (t == mqBase + "/sch/set") {
@@ -108,6 +140,8 @@ void mqTick() {
     mq.subscribe((mqBase + "/cmd/#").c_str());
     mq.subscribe((mqBase + "/tmr/#").c_str());
     mq.subscribe((mqBase + "/sch/set").c_str());
+    mq.subscribe((mqBase + "/ao/set").c_str());
+    aoDirty = true;
     schedDirty = true;
     mq.publish(willT.c_str(), "1", true);
     mqNeedPublish = true;
@@ -119,6 +153,12 @@ void mqTick() {
     }
   }
   if (mqNeedPublish && mq.connected()) mqPublishState();
+  if (aoDirty && mq.connected()) {
+    String as = "A:";
+    for (int i = 0; i < N; i++) { if (i) as += ","; as += String(maxOnMin[i]); }
+    mq.publish((mqBase + "/ao/state").c_str(), as.c_str(), true);
+    aoDirty = false;
+  }
   if (schedDirty && mq.connected()) {
     mq.publish((mqBase + "/sch/state").c_str(), ("S:" + schedText()).c_str(), true);
     schedDirty = false;
